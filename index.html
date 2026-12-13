@@ -61,5 +61,19 @@ th,td{padding:12px;text-align:right;border-bottom:1px solid #334155}
 new Chart(document.getElementById('cpu'),{type:'line',data:{labels:['9','10','11','12','13','14'],datasets:[{label:'CPU %',data:[32,45,38,52,42,48],borderColor:'#22c55e',tension:0.4}]},options:{plugins:{legend:{labels:{color:'white'}}},scales:{x:{ticks:{color:'white'}},y:{ticks:{color:'white'}}}}});
 new Chart(document.getElementById('bw'),{type:'bar',data:{labels:['9','10','11','12','13','14'],datasets:[{label:'Download',data:[45,60,55,70,62,58],backgroundColor:'#3b82f6'},{label:'Upload',data:[20,25,22,30,28,26],backgroundColor:'#f59e0b'}]},options:{plugins:{legend:{labels:{color:'white'}}},scales:{x:{ticks:{color:'white'}},y:{ticks:{color:'white'}}}}});
 </script>
+  <script>
+const list = document.getElementById('list');
+const saved = JSON.parse(localStorage.getItem('devices') || '[]');
+saved.forEach(d => {
+  const div = document.createElement('div');
+  div.className = 'bg-white p-5 rounded-xl shadow';
+  div.innerHTML = '<h3 class="font-bold text-lg">' + d.name + '</h3>' +
+    '<p class="text-gray-500 text-sm">' + d.type + ' • ' + d.loc + '</p>' +
+    '<p class="font-mono mt-2">' + d.ip + '</p>' +
+    '<span class="inline-block mt-3 px-2 py-1 bg-green-100 text-green-700 rounded text-xs">● Online</span>';
+  list.appendChild(div);
+});
+</script>
+  
 </body>
 </html>
