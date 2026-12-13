@@ -1,0 +1,54 @@
+<!DCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>إضافة جهاز - NetWatch</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-100 min-h-screen p-4">
+<div class="max-w-lg mx-auto bg-white rounded-2xl shadow p-6 mt-8">
+<h1 class="text-2xl font-bold mb-1">➕ إضافة جهاز جديد</h1>
+<p class="text-slate-500 text-sm mb-6">أضف جهاز لمراقبته في NetWatch</p>
+
+<label class="block text-sm font-bold mb-1">اسم الجهاز</label>
+<input id="name" class="w-full border rounded-xl p-3 mb-4" placeholder="مثال: سيرفر عطبرة 1">
+
+<label class="block text-sm font-bold mb-1">IP Address</label>
+<input id="ip" class="w-full border rounded-xl p-3 mb-4" placeholder="مثال: 192.168.1.10">
+
+<label class="block text-sm font-bold mb-1">نوع الجهاز</label>
+<select id="type" class="w-full border rounded-xl p-3 mb-4">
+<option>Server</option>
+<option>Router</option>
+<option>Switch</option>
+<option>Camera</option>
+<option>PC</option>
+</select>
+
+<label class="block text-sm font-bold mb-1">الموقع</label>
+<input id="loc" class="w-full border rounded-xl p-3 mb-6" placeholder="مثال: عطبرة - المركز الرئيسي">
+
+<button onclick="save()" class="w-full bg-blue-600 text-white font-bold py-3 rounded-xl">حفظ الجهاز</button>
+<a href="index.html" class="block text-center mt-3 text-slate-500 text-sm">رجوع للداشبورد</a>
+<p id="msg" class="text-center text-green-600 font-bold mt-3"></p>
+</div>
+
+<script>
+function save(){
+  const d = {
+    name: document.getElementById('name').value,
+    ip: document.getElementById('ip').value,
+    type: document.getElementById('type').value,
+    loc: document.getElementById('loc').value,
+  };
+  if(!d.name || !d.ip){ document.getElementById('msg').innerText='اكتب الاسم و الـ IP'; return; }
+  let list = JSON.parse(localStorage.getItem('devices')||'[]');
+  list.push(d);
+  localStorage.setItem('devices', JSON.stringify(list));
+  document.getElementById('msg').innerText='تم حفظ الجهاز ✅';
+  setTimeout(()=>{ window.location.href='index.html'; }, 1000);
+}
+</script>
+</body>
+</html>
