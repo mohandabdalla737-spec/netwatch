@@ -31,7 +31,11 @@ th,td{padding:12px;text-align:right;border-bottom:1px solid #334155}
 </head>
 <body>
 <div class="header"><h1>🛰️ Net<span>Watch</span></h1><div class="badge">● النظام شغال - Khartoum</div></div>
-
+<div style="background:#1a1a2e;padding:15px;border-radius:12px;margin-bottom:15px;display:flex;gap:10px;flex-wrap:wrap">
+  <input id="newName" placeholder="اسم الجهاز" style="padding:10px;border-radius:8px;border:none;flex:1">
+  <input id="newIp" placeholder="IP Address" style="padding:10px;border-radius:8px;border:none;flex:1">
+  <button onclick="addDevice()" style="padding:10px 20px;background:#00d2ff;color:#000;border:none;border-radius:8px;cursor:pointer;font-weight:bold">+ إضافة جهاز</button>
+</div>
 <div class="cards">
 <div class="card"><h3>إجمالي الأجهزة</h3><p>4</p><small>4 Online / 1 Offline</small></div>
 <div class="card"><h3>متوسط CPU</h3><p>42%</p><small>▲ 2% من أمس</small></div>
@@ -73,7 +77,16 @@ saved.forEach(d => {
     '<p class="font-mono mt-2">' + d.ip + '</p>' +
     '<span class="inline-block mt-3 px-2 py-1 bg-green-100 text-green-700 rounded text-xs">● Online</span>';
   list.appendChild(div);
-});
+});function addDevice(){
+  const name = document.getElementById('newName').value;
+  const ip = document.getElementById('newIp').value;
+  if(!name || !ip){ alert('اكتب الاسم و الـ IP'); return; }
+  const saved = JSON.parse(localStorage.getItem('devices') || '[]');
+  saved.push({name: name, ip: ip});
+  localStorage.setItem('devices', JSON.stringify(saved));
+  location.reload();            
+}
+    
 </script>
   
 </body>
