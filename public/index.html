@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NETWATCH AFRICA | Network Intelligence</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="authView" class="auth-wrap">
+    <div class="auth-card">
+      <div class="brand-mark">N</div>
+      <div class="brand-name">NETWATCH <span>AFRICA</span></div>
+      <p data-i18n="tagline">منصة ذكية لمراقبة الشبكات</p>
+      <div class="auth-tabs">
+        <button class="tab active" id="loginTab" data-i18n="login">تسجيل الدخول</button>
+        <button class="tab" id="registerTab" data-i18n="register">إنشاء حساب</button>
+      </div>
+      <form id="authForm">
+        <label data-i18n="name" id="nameLabel" class="hidden">الاسم</label>
+        <input id="nameInput" class="hidden" placeholder="الاسم الكامل" />
+        <label data-i18n="email">البريد الإلكتروني</label>
+        <input id="emailInput" type="email" required placeholder="name@example.com" />
+        <label data-i18n="password">كلمة المرور</label>
+        <input id="passwordInput" type="password" required minlength="10" placeholder="••••••••••" />
+        <button class="primary full" type="submit" id="authSubmit">دخول</button>
+        <p class="hint" data-i18n="firstAdmin">أول حساب يتم إنشاؤه يحصل على صلاحية المدير.</p>
+        <p id="authError" class="error"></p>
+      </form>
+    </div>
+  </div>
+
+  <div id="appView" class="app hidden">
+    <aside class="sidebar">
+      <div class="side-brand"><div class="brand-mark small">N</div><div>NETWATCH <b>AFRICA</b></div></div>
+      <div class="side-label" data-i18n="workspace">مساحة العمل</div>
+      <button class="nav active" data-page="dashboard">▦ <span data-i18n="dashboard">لوحة التحكم</span></button>
+      <button class="nav" data-page="devices">◈ <span data-i18n="devices">الأجهزة</span></button>
+      <button class="nav" data-page="alerts">♧ <span data-i18n="alerts">التنبيهات</span></button>
+      <button class="nav" data-page="assistant">✧ <span data-i18n="assistant">المساعد الذكي</span></button>
+      <div class="sidebar-bottom">
+        <button class="nav" id="langBtn">文 <span>English</span></button>
+        <button class="nav" id="logoutBtn">↪ <span data-i18n="logout">تسجيل الخروج</span></button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div><div class="eyebrow" data-i18n="overview">نظرة عامة على الشبكة</div><h1 id="pageTitle" data-i18n="dashboard">لوحة التحكم</h1></div>
+        <div class="top-actions"><span class="live-dot"></span><span data-i18n="liveMonitoring">المراقبة نشطة</span><button class="icon-btn" id="refreshBtn" title="Refresh">↻</button><div class="user-chip" id="userName">Admin</div></div>
+      </header>
+
+      <section id="dashboardPage" class="page">
+        <div class="welcome-row"><div><h2 data-i18n="networkHealth">صحة الشبكة</h2><p data-i18n="networkHealthDesc">حالة البنية التحتية وأداء الأجهزة في الوقت الحالي.</p></div><button class="primary" id="pollBtn" data-i18n="pollNow">فحص الأجهزة الآن</button></div>
+        <div class="stats-grid">
+          <div class="stat-card"><div class="stat-top"><span data-i18n="totalDevices">إجمالي الأجهزة</span><span>◈</span></div><strong id="totalCount">0</strong><small data-i18n="registered">الأجهزة المسجلة</small></div>
+          <div class="stat-card"><div class="stat-top"><span data-i18n="onlineDevices">متصلة</span><span class="green">●</span></div><strong id="onlineCount">0</strong><small data-i18n="reachable">تستجيب للمراقبة</small></div>
+          <div class="stat-card"><div class="stat-top"><span data-i18n="offlineDevices">غير متصلة</span><span class="red">●</span></div><strong id="offlineCount">0</strong><small data-i18n="needAttention">تحتاج إلى متابعة</small></div>
+          <div class="stat-card"><div class="stat-top"><span data-i18n="openAlerts">التنبيهات المفتوحة</span><span class="orange">⚑</span></div><strong id="alertCount">0</strong><small data-i18n="unresolved">تحتاج إلى معالجة</small></div>
+        </div>
+        <div class="content-grid">
+          <div class="panel wide"><div class="panel-head"><div><h3 data-i18n="traffic">حركة البيانات</h3><p data-i18n="trafficDesc">متوسط حركة المرور المسجلة خلال آخر 24 ساعة</p></div><span class="pill">24H</span></div><canvas id="trafficChart" height="220"></canvas><div class="chart-legend"><span><i class="legend-blue"></i><span data-i18n="download">تنزيل</span></span><span><i class="legend-teal"></i><span data-i18n="upload">رفع</span></span></div></div>
+          <div class="panel"><div class="panel-head"><div><h3 data-i18n="deviceStatus">حالة الأجهزة</h3><p data-i18n="deviceStatusDesc">التوزيع الحالي</p></div></div><div class="donut-wrap"><div class="donut" id="donut"><div><strong id="onlinePercent">0%</strong><small data-i18n="online">متصل</small></div></div></div><div class="status-key"><span><i class="green-dot"></i><span data-i18n="online">متصل</span></span><span><i class="red-dot"></i><span data-i18n="offline">غير متصل</span></span></div></div>
+        </div>
+        <div class="panel table-panel"><div class="panel-head"><div><h3 data-i18n="recentDevices">الأجهزة الأخيرة</h3><p data-i18n="recentDevicesDesc">آخر الأجهزة المضافة وحالتها</p></div><button class="text-btn" data-goto="devices" data-i18n="viewAll">عرض الكل ←</button></div><div class="table-scroll"><table><thead><tr><th data-i18n="device">الجهاز</th><th>IP</th><th data-i18n="type">النوع</th><th data-i18n="location">الموقع</th><th data-i18n="status">الحالة</th><th data-i18n="latency">زمن الاستجابة</th></tr></thead><tbody id="recentDeviceRows"></tbody></table></div></div>
+        <div class="panel table-panel"><div class="panel-head"><div><h3 data-i18n="recentAlerts">آخر التنبيهات</h3><p data-i18n="recentAlertsDesc">الأحداث التي تحتاج إلى انتباه</p></div><button class="text-btn" data-goto="alerts" data-i18n="viewAll">عرض الكل ←</button></div><div id="recentAlertList" class="alert-list"></div></div>
+      </section>
+
+      <section id="devicesPage" class="page hidden">
+        <div class="welcome-row"><div><h2 data-i18n="deviceInventory">سجل أجهزة الشبكة</h2><p data-i18n="deviceInventoryDesc">إضافة وإدارة أجهزة الشبكة ومعلومات الوصول إليها.</p></div><button class="primary" id="addDeviceBtn">＋ <span data-i18n="addDevice">إضافة جهاز</span></button></div>
+        <div class="panel table-panel"><div class="table-scroll"><table><thead><tr><th data-i18n="device">الجهاز</th><th>IP</th><th data-i18n="type">النوع</th><th data-i18n="vendor">الشركة</th><th data-i18n="location">الموقع</th><th data-i18n="status">الحالة</th><th></th></tr></thead><tbody id="deviceRows"></tbody></table></div></div>
+        <div id="deviceFormPanel" class="panel form-panel hidden"><div class="panel-head"><h3 data-i18n="newDevice">إضافة جهاز جديد</h3><button class="icon-btn" id="closeDeviceForm">×</button></div><form id="deviceForm" class="device-form">
+          <div><label data-i18n="deviceName">اسم الجهاز</label><input name="name" required placeholder="Main Router - MTN"/></div>
+          <div><label>IP Address</label><input name="ip_address" required placeholder="192.168.1.1"/></div>
+          <div><label data-i18n="type">النوع</label><select name="type"><option>Router</option><option>Switch</option><option>Server</option><option>Firewall</option><option>Access Point</option><option>Other</option></select></div>
+          <div><label data-i18n="vendor">الشركة</label><input name="vendor" placeholder="MikroTik, Cisco, Huawei..."/></div>
+          <div><label data-i18n="location">الموقع</label><input name="location" placeholder="Khartoum"/></div>
+          <div><label data-i18n="snmpCommunity">SNMP Community (v2c)</label><input name="snmp_community" value="public"/></div>
+          <div class="full-field"><label data-i18n="description">الوصف</label><input name="description"/></div>
+          <button class="primary" type="submit" data-i18n="saveDevice">حفظ الجهاز</button><p id="deviceError" class="error"></p>
+        </form></div>
+      </section>
+
+      <section id="alertsPage" class="page hidden"><div class="welcome-row"><div><h2 data-i18n="alertsCenter">مركز التنبيهات</h2><p data-i18n="alertsCenterDesc">متابعة الأعطال والتنبيهات المسجلة.</p></div></div><div class="panel"><div id="allAlertList" class="alert-list"></div></div></section>
+
+      <section id="assistantPage" class="page hidden"><div class="welcome-row"><div><h2 data-i18n="aiTitle">مساعد NETWATCH AFRICA الذكي</h2><p data-i18n="aiDesc">اسأل عن حالة الشبكة والتنبيهات واطلب شرحاً للمؤشرات.</p></div><span class="ai-badge">✧ AI ASSISTANT</span></div>
+        <div class="panel chat-panel"><div class="chat-intro"><div class="ai-orb">✧</div><h3 data-i18n="howCanHelp">كيف يمكنني مساعدتك؟</h3><p data-i18n="aiDisclaimer">يحلل المساعد بيانات المنصة المتاحة، ولا ينفذ تغييرات على الأجهزة.</p></div><div id="chatMessages" class="chat-messages"></div><form id="chatForm" class="chat-form"><input id="chatInput" required data-placeholder="askQuestion" placeholder="اكتب سؤالك عن الشبكة..."/><button class="primary" type="submit" data-i18n="send">إرسال</button></form></div>
+      </section>
+      <footer>© 2026 NETWATCH AFRICA <span data-i18n="footer">منصة مراقبة الشبكات الذكية</span></footer>
+    </main>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>
