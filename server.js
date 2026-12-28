@@ -10,6 +10,7 @@ const jwt = require("jsonwebtoken");
 const { Pool } = require("pg");
 
 const app = express();
+app.set("trust proxy", 1);
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const PORT = Number(process.env.PORT || 3000);
 const JWT_SECRET = process.env.JWT_SECRET;
