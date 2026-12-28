@@ -3,12 +3,11 @@ const express = require("express");
 const path = require("path");
 const helmet = require("helmet");
 const net = require("net");
-const { execFile } = require("child_process");
+const crypto = require("crypto");
 const morgan = require("morgan");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const { Pool } = require("pg");
-const snmp = require("net-snmp");
 
 const app = express();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -178,137 +177,6 @@ app.patch("/api/alerts/:id/resolve", auth, adminOnly, asyncRoute(async (req, res
   res.json(r.rows[0]);
 }));
 
-function snmpGet(ip, community) {
-  return new Promise((resolve, reject) => {
-    const session = snmp.createSession(ip, community, {
-      version: snmp.Version2c,
-      timeout: Number(process.env.SNMP_TIMEOUT_MS || 3000),
-      retries: Number(process.env.SNMP_RETRIES || 1)
-    });
-    const started = Date.now();
-    session.get(["1.3.6.1.2.1.1.3.0", "1.3.6.1.2.1.1.5.0"], (error, varbinds) => {
-      session.close();
-      if (error) return reject(error);
-      for (const vb of varbinds) if (snmp.isVarbindError(vb)) return reject(new Error(snmp.varbindError(vb)));
-      resolve({ latency_ms: Date.now() - started, uptime_ticks: Number(varbinds[0].value), sys_name: String(varbinds[1].value) });
-    });
-  });
-}
-
-// يقرأ عمود واحد من جدول SNMP ويرجع { رقم المنفذ: القيمة }
-function snmpColumn(session, oid, convert = Number) {
-  return new Promise((resolve, reject) => {
-    const values = {};
-    session.subtree(oid, 20, varbinds => {
-      for (const vb of varbinds) {
-        if (snmp.isVarbindError(vb)) continue;
-        // عدادات 64-bit تصل على شكل Buffer
-        values[vb.oid.slice(oid.length + 1)] = Buffer.isBuffer(vb.value)
-          ? Number(BigInt("0x" + (vb.value.toString("hex") || "0")))
-          : convert(vb.value);
-      }
-    }, error => (error ? reject(error) : resolve(values)));
-  });
-}
-
-// عدادات البايتات لكل منفذ شغال (بدون loopback)
-async function snmpCounters(ip, community) {
-  const session = snmp.createSession(ip, community, {
-    version: snmp.Version2c,
-    timeout: Number(process.env.SNMP_TIMEOUT_MS || 3000),
-    retries: Number(process.env.SNMP_RETRIES || 1)
-  });
-  try {
-    const col = oid => snmpColumn(session, oid);
-    const type = await col("1.3.6.1.2.1.2.2.1.3");
-    const status = await col("1.3.6.1.2.1.2.2.1.8");
-    let rx = await col("1.3.6.1.2.1.31.1.1.1.6").catch(() => ({}));
-    let tx = await col("1.3.6.1.2.1.31.1.1.1.10").catch(() => ({}));
-    let bits = 64;
-    if (!Object.keys(rx).length || !Object.keys(tx).length) {
-      rx = await col("1.3.6.1.2.1.2.2.1.10");
-      tx = await col("1.3.6.1.2.1.2.2.1.16");
-      bits = 32;
-    }
-    const ports = {};
-    for (const i of Object.keys(rx)) {
-      if (status[i] === 1 && type[i] !== 24 && tx[i] !== undefined) ports[i] = { rx: rx[i], tx: tx[i] };
-    }
-    return { at: Date.now(), bits, ports };
-  } finally {
-    session.close();
-  }
-}
-
-// السرعة = فرق العداد × 8 ÷ الثواني. نأخذ المنفذ الأكثر حركة لتفادي تكرار منافذ ويندوز الوهمية
-const lastCounters = new Map();
-function trafficRate(deviceId, current) {
-  const previous = lastCounters.get(deviceId);
-  lastCounters.set(deviceId, current);
-  const empty = { download_bps: null, upload_bps: null };
-  if (!previous || previous.bits !== current.bits) return empty;
-  const seconds = (current.at - previous.at) / 1000;
-  if (seconds < 1) return empty;
-  const diff = (now, before) => {
-    if (now >= before) return now - before;
-    return current.bits === 32 ? now + 2 ** 32 - before : null;
-  };
-  let best = null;
-  for (const [i, port] of Object.entries(current.ports)) {
-    const old = previous.ports[i];
-    if (!old) continue;
-    const rx = diff(port.rx, old.rx);
-    const tx = diff(port.tx, old.tx);
-    if (rx === null || tx === null) continue;
-    if (!best || rx + tx > best.rx + best.tx) best = { rx, tx };
-  }
-  if (!best) return empty;
-  return {
-    download_bps: Math.round(best.rx * 8 / seconds),
-    upload_bps: Math.round(best.tx * 8 / seconds)
-  };
-}
-
-// نسبة استخدام المعالج والذاكرة (HOST-RESOURCES-MIB)، وتبقى فارغة إذا لم يدعمها الجهاز
-async function snmpUsage(ip, community) {
-  const session = snmp.createSession(ip, community, {
-    version: snmp.Version2c,
-    timeout: Number(process.env.SNMP_TIMEOUT_MS || 3000),
-    retries: Number(process.env.SNMP_RETRIES || 1)
-  });
-  const percent = n => Math.round(n * 10) / 10;
-  try {
-    const col = (oid, convert) => snmpColumn(session, oid, convert).catch(() => ({}));
-    const loads = Object.values(await col("1.3.6.1.2.1.25.3.3.1.2"));
-    const type = await col("1.3.6.1.2.1.25.2.3.1.2", String);
-    const size = await col("1.3.6.1.2.1.25.2.3.1.5");
-    const used = await col("1.3.6.1.2.1.25.2.3.1.6");
-    const ram = Object.keys(type).find(i => type[i] === "1.3.6.1.2.1.25.2.1.2");
-    return {
-      cpu_usage: loads.length ? percent(loads.reduce((a, b) => a + b, 0) / loads.length) : null,
-      memory_usage: ram && size[ram] > 0 && used[ram] >= 0 ? percent(used[ram] * 100 / size[ram]) : null
-    };
-  } finally {
-    session.close();
-  }
-}
-
-function ping(ip) {
-  const timeout = Number(process.env.SNMP_TIMEOUT_MS || 3000);
-  const win = process.platform === "win32";
-  const args = win
-    ? ["-n", "1", "-w", String(timeout), ip]
-    : ["-c", "1", "-W", String(Math.ceil(timeout / 1000)), ip];
-  return new Promise(resolve => {
-    execFile("ping", args, { timeout: timeout + 2000 }, (error, stdout) => {
-      const time = String(stdout).match(/[=<]\s*([\d.]+)\s*ms/i);
-      // في ويندوز قد ينجح الأمر رغم أن الرد "Destination host unreachable"
-      const ok = !error && (!win || /TTL=/i.test(stdout) || Boolean(time));
-      resolve({ ok, latency_ms: ok && time ? Number(time[1]) : null });
-    });
-  });
-}
-
 // ينشئ تنبيهاً فقط إذا لم يكن هناك تنبيه مفتوح بنفس العنوان
 function openAlert(deviceId, severity, title, message) {
   return pool.query(
@@ -324,36 +192,34 @@ function closeAlert(deviceId, title) {
   );
 }
 
-// الجهاز متصل إذا رد على Ping أو SNMP
-async function pollDevice(device) {
-  const [pong, sample] = await Promise.all([
-    ping(device.ip_address),
-    snmpGet(device.ip_address, device.snmp_community).catch(() => null)
-  ]);
-  if (!pong.ok && !sample) {
+// ===== واجهة الـ Agent =====
+function agentAuth(req, res, next) {
+  const expected = Buffer.from(process.env.AGENT_KEY || "");
+  const given = Buffer.from(String(req.headers["x-agent-key"] || ""));
+  if (!expected.length || given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
+    return res.status(401).json({ error: "Invalid agent key" });
+  }
+  next();
+}
+
+// يقبل الأرقام الموجبة فقط، وغير ذلك يُحفظ فارغاً
+const num = v => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+
+async function saveResult(device, result) {
+  if (!result.online) {
     await pool.query("UPDATE devices SET status='offline' WHERE id=$1", [device.id]);
     await openAlert(device.id, "critical", "Device unreachable",
       `${device.name} (${device.ip_address}) did not respond to Ping or SNMP.`);
     return;
   }
-  const latency = pong.latency_ms ?? sample?.latency_ms ?? null;
-  const uptime = sample && Number.isFinite(sample.uptime_ticks) ? sample.uptime_ticks : null;
+  const latency = num(result.latency_ms);
+  const cpu = num(result.cpu_usage);
+  const memory = num(result.memory_usage);
   await pool.query("UPDATE devices SET status='online',last_seen=NOW() WHERE id=$1", [device.id]);
-  const counters = sample
-    ? await snmpCounters(device.ip_address, device.snmp_community).catch(e => {
-        console.error(`Traffic read failed for ${device.name}:`, e.message);
-        return null;
-      })
-    : null;
-  const traffic = counters ? trafficRate(device.id, counters) : { download_bps: null, upload_bps: null };
-  const usage = sample
-    ? await snmpUsage(device.ip_address, device.snmp_community).catch(() => null)
-    : null;
   await pool.query(
     `INSERT INTO metrics(device_id,latency_ms,uptime_ticks,download_bps,upload_bps,cpu_usage,memory_usage)
      VALUES($1,$2,$3,$4,$5,$6,$7)`,
-    [device.id, latency, uptime, traffic.download_bps, traffic.upload_bps,
-      usage?.cpu_usage ?? null, usage?.memory_usage ?? null]
+    [device.id, latency, num(result.uptime_ticks), num(result.download_bps), num(result.upload_bps), cpu, memory]
   );
   await closeAlert(device.id, "Device unreachable");
   if (latency > 1000) await openAlert(device.id, "warning", "High response time", `${device.name} responded in ${latency} ms.`);
@@ -362,8 +228,8 @@ async function pollDevice(device) {
   // تنبيه عند تجاوز المعالج أو الذاكرة للحد (90% إلا إذا حُدد ALERT_THRESHOLD)
   const limit = Number(process.env.ALERT_THRESHOLD || 90);
   for (const [title, value, label] of [
-    ["High CPU usage", usage?.cpu_usage, "CPU"],
-    ["High memory usage", usage?.memory_usage, "RAM"]
+    ["High CPU usage", cpu, "CPU"],
+    ["High memory usage", memory, "RAM"]
   ]) {
     if (value == null) continue; // لا توجد قراءة: نترك التنبيه كما هو
     if (value > limit) await openAlert(device.id, "warning", title, `${device.name}: ${label} is at ${value}%.`);
@@ -371,24 +237,30 @@ async function pollDevice(device) {
   }
 }
 
-let pollBusy = false;
-async function pollAll() {
-  if (pollBusy) return;
-  pollBusy = true;
-  try {
-    const r = await pool.query("SELECT * FROM devices");
-    await Promise.all(r.rows.map(pollDevice));
-  } catch (e) {
-    console.error("Polling error:", e.message);
-  } finally {
-    pollBusy = false;
-  }
-}
-
-app.post("/api/monitoring/poll-now", auth, adminOnly, asyncRoute(async (_req, res) => {
-  await pollAll();
-  res.json({ ok: true, message: "Monitoring cycle completed." });
+app.get("/api/agent/devices", agentAuth, asyncRoute(async (_req, res) => {
+  const r = await pool.query("SELECT id,name,ip_address,snmp_community FROM devices");
+  res.json(r.rows);
 }));
+
+app.post("/api/agent/results", agentAuth, asyncRoute(async (req, res) => {
+  const { results } = req.body || {};
+  if (!Array.isArray(results)) return res.status(400).json({ error: "results must be an array" });
+  const r = await pool.query("SELECT id,name,ip_address FROM devices");
+  const devices = new Map(r.rows.map(d => [String(d.id), d]));
+  let saved = 0;
+  for (const result of results) {
+    const device = devices.get(String(result?.device_id));
+    if (!device) continue; // جهاز حُذف أثناء الفحص
+    await saveResult(device, result);
+    saved++;
+  }
+  res.json({ ok: true, saved });
+}));
+
+// زر "Poll devices now": الفحص صار من مهمة الـ Agent
+app.post("/api/monitoring/poll-now", auth, adminOnly, (_req, res) => {
+  res.json({ ok: true, message: "The agent checks devices automatically." });
+});
 
 app.post("/api/ai/chat", auth, asyncRoute(async (req, res) => {
   const { message, language = "ar" } = req.body || {};
@@ -434,9 +306,6 @@ app.use((err, _req, res, _next) => {
 async function start() {
   await pool.query("SELECT 1");
   app.listen(PORT, () => console.log(`NETWATCH AFRICA running at http://localhost:${PORT}`));
-  const interval = Math.max(30, Number(process.env.SNMP_POLL_INTERVAL_SECONDS || 60)) * 1000;
-  setInterval(pollAll, interval);
-  setTimeout(pollAll, 5000);
 }
 start().catch(err => {
   console.error("Could not start. Check PostgreSQL and DATABASE_URL.", err);
