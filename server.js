@@ -28,15 +28,24 @@ app.use(express.static(path.join(__dirname, "public")));
 function signToken(user) {
   return jwt.sign({ id: user.id, email: user.email, role: user.role, name: user.name }, JWT_SECRET, { expiresIn: "12h" });
 }
-function auth(req, res, next) {
+// الشركة والصلاحية تُقرأ من قاعدة البيانات في كل طلب، وليس من التوكن
+async function auth(req, res, next) {
   const header = req.headers.authorization || "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : "";
+  let payload;
   try {
     if (!token) throw new Error("Missing token");
-    req.user = jwt.verify(token, JWT_SECRET);
-    next();
+    payload = jwt.verify(token, JWT_SECRET);
   } catch {
-    res.status(401).json({ error: "Authentication required" });
+    return res.status(401).json({ error: "Authentication required" });
+  }
+  try {
+    const r = await pool.query("SELECT id,name,email,role,company_id FROM users WHERE id=$1", [payload.id]);
+    if (!r.rows[0]) return res.status(401).json({ error: "Authentication required" });
+    req.user = r.rows[0];
+    next();
+  } catch (e) {
+    next(e);
   }
 }
 function adminOnly(req, res, next) {
@@ -101,31 +110,36 @@ app.post("/api/auth/login", limitAuth, asyncRoute(async (req, res) => {
 
 app.get("/api/me", auth, (req, res) => res.json({ user: req.user }));
 
-app.get("/api/dashboard", auth, asyncRoute(async (_req, res) => {
+app.get("/api/dashboard", auth, asyncRoute(async (req, res) => {
+  const company = [req.user.company_id];
   const [counts, recent, alerts, traffic] = await Promise.all([
     pool.query(`SELECT COUNT(*)::int total,
       COUNT(*) FILTER (WHERE status='online')::int online,
       COUNT(*) FILTER (WHERE status='offline')::int offline,
-      (SELECT COUNT(*)::int FROM alerts WHERE is_resolved=false) open_alerts FROM devices`),
+      (SELECT COUNT(*)::int FROM alerts a JOIN devices d ON d.id=a.device_id
+        WHERE a.is_resolved=false AND d.company_id=$1) open_alerts
+      FROM devices WHERE company_id=$1`, company),
     pool.query(`SELECT d.id,d.name,d.ip_address,d.type,d.vendor,d.location,d.status,d.last_seen,
       m.latency_ms,m.cpu_usage,m.memory_usage,m.download_bps,m.upload_bps
       FROM devices d LEFT JOIN LATERAL
       (SELECT * FROM metrics WHERE device_id=d.id ORDER BY sampled_at DESC LIMIT 1) m ON TRUE
-      ORDER BY d.created_at DESC LIMIT 8`),
-    pool.query(`SELECT a.*,d.name AS device_name FROM alerts a LEFT JOIN devices d ON d.id=a.device_id
-      WHERE a.is_resolved=false ORDER BY a.created_at DESC LIMIT 8`),
-    pool.query(`SELECT date_trunc('minute',sampled_at) AS hour,
-      COALESCE(AVG(download_bps),0)::bigint download_bps,
-      COALESCE(AVG(upload_bps),0)::bigint upload_bps
-      FROM metrics WHERE sampled_at > NOW()-INTERVAL '1 hour'
-      AND (download_bps IS NOT NULL OR upload_bps IS NOT NULL)
-      GROUP BY 1 ORDER BY 1`)
+      WHERE d.company_id=$1
+      ORDER BY d.created_at DESC LIMIT 8`, company),
+    pool.query(`SELECT a.*,d.name AS device_name FROM alerts a JOIN devices d ON d.id=a.device_id
+      WHERE a.is_resolved=false AND d.company_id=$1 ORDER BY a.created_at DESC LIMIT 8`, company),
+    pool.query(`SELECT date_trunc('minute',m.sampled_at) AS hour,
+      COALESCE(AVG(m.download_bps),0)::bigint download_bps,
+      COALESCE(AVG(m.upload_bps),0)::bigint upload_bps
+      FROM metrics m JOIN devices d ON d.id=m.device_id
+      WHERE d.company_id=$1 AND m.sampled_at > NOW()-INTERVAL '1 hour'
+      AND (m.download_bps IS NOT NULL OR m.upload_bps IS NOT NULL)
+      GROUP BY 1 ORDER BY 1`, company)
   ]);
   res.json({ counts: counts.rows[0], devices: recent.rows, alerts: alerts.rows, traffic: traffic.rows });
 }));
 
-app.get("/api/devices", auth, asyncRoute(async (_req, res) => {
-  const r = await pool.query("SELECT * FROM devices ORDER BY created_at DESC");
+app.get("/api/devices", auth, asyncRoute(async (req, res) => {
+  const r = await pool.query("SELECT * FROM devices WHERE company_id=$1 ORDER BY created_at DESC", [req.user.company_id]);
   res.json(r.rows.map(safeDevice));
 }));
 
@@ -134,10 +148,10 @@ app.post("/api/devices", auth, adminOnly, asyncRoute(async (req, res) => {
   if (!name || !ip_address) return res.status(400).json({ error: "Device name and IP address are required." });
   if (!net.isIP(String(ip_address).trim())) return res.status(400).json({ error: "Invalid IP address." });
   const r = await pool.query(
-    `INSERT INTO devices(name,ip_address,type,vendor,location,description,snmp_community)
-     VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+    `INSERT INTO devices(name,ip_address,type,vendor,location,description,snmp_community,company_id)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
     [name.trim(), ip_address.trim(), type || "Other", vendor || "", location || "", description || "",
-      snmp_community || process.env.DEFAULT_SNMP_COMMUNITY || "public"]
+      snmp_community || process.env.DEFAULT_SNMP_COMMUNITY || "public", req.user.company_id]
   );
   res.status(201).json(safeDevice(r.rows[0]));
 }));
@@ -149,31 +163,41 @@ app.put("/api/devices/:id", auth, adminOnly, asyncRoute(async (req, res) => {
     `UPDATE devices SET name=COALESCE($1,name),ip_address=COALESCE($2,ip_address),
      type=COALESCE($3,type),vendor=COALESCE($4,vendor),location=COALESCE($5,location),
      description=COALESCE($6,description),snmp_community=COALESCE($7,snmp_community)
-     WHERE id=$8 RETURNING *`,
-    [name, ip_address, type, vendor, location, description, snmp_community, req.params.id]
+     WHERE id=$8 AND company_id=$9 RETURNING *`,
+    [name, ip_address, type, vendor, location, description, snmp_community, req.params.id, req.user.company_id]
   );
   if (!r.rows[0]) return res.status(404).json({ error: "Device not found" });
   res.json(safeDevice(r.rows[0]));
 }));
 
 app.delete("/api/devices/:id", auth, adminOnly, asyncRoute(async (req, res) => {
-  const r = await pool.query("DELETE FROM devices WHERE id=$1 RETURNING id", [req.params.id]);
+  const r = await pool.query("DELETE FROM devices WHERE id=$1 AND company_id=$2 RETURNING id",
+    [req.params.id, req.user.company_id]);
   if (!r.rowCount) return res.status(404).json({ error: "Device not found" });
   res.json({ ok: true });
 }));
 
 app.get("/api/devices/:id/metrics", auth, asyncRoute(async (req, res) => {
-  const r = await pool.query("SELECT * FROM metrics WHERE device_id=$1 ORDER BY sampled_at DESC LIMIT 100", [req.params.id]);
+  const r = await pool.query(
+    `SELECT m.* FROM metrics m JOIN devices d ON d.id=m.device_id
+     WHERE m.device_id=$1 AND d.company_id=$2 ORDER BY m.sampled_at DESC LIMIT 100`,
+    [req.params.id, req.user.company_id]
+  );
   res.json(r.rows);
 }));
 
-app.get("/api/alerts", auth, asyncRoute(async (_req, res) => {
+app.get("/api/alerts", auth, asyncRoute(async (req, res) => {
   const r = await pool.query(`SELECT a.*,d.name AS device_name FROM alerts a
-    LEFT JOIN devices d ON d.id=a.device_id ORDER BY a.created_at DESC LIMIT 100`);
+    JOIN devices d ON d.id=a.device_id WHERE d.company_id=$1
+    ORDER BY a.created_at DESC LIMIT 100`, [req.user.company_id]);
   res.json(r.rows);
 }));
 app.patch("/api/alerts/:id/resolve", auth, adminOnly, asyncRoute(async (req, res) => {
-  const r = await pool.query("UPDATE alerts SET is_resolved=true,resolved_at=NOW() WHERE id=$1 RETURNING *", [req.params.id]);
+  const r = await pool.query(
+    `UPDATE alerts SET is_resolved=true,resolved_at=NOW()
+     WHERE id=$1 AND device_id IN (SELECT id FROM devices WHERE company_id=$2) RETURNING *`,
+    [req.params.id, req.user.company_id]
+  );
   if (!r.rows[0]) return res.status(404).json({ error: "Alert not found" });
   res.json(r.rows[0]);
 }));
@@ -194,14 +218,25 @@ function closeAlert(deviceId, title) {
 }
 
 // ===== واجهة الـ Agent =====
-function agentAuth(req, res, next) {
-  const expected = Buffer.from(process.env.AGENT_KEY || "");
-  const given = Buffer.from(String(req.headers["x-agent-key"] || ""));
-  if (!expected.length || given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
-    return res.status(401).json({ error: "Invalid agent key" });
+// لكل شركة مفتاح خاص (نحفظ بصمته فقط). مفتاح AGENT_KEY القديم يبقى للشركة رقم 1
+const agentAuth = asyncRoute(async (req, res, next) => {
+  const key = String(req.headers["x-agent-key"] || "");
+  if (key) {
+    const expected = Buffer.from(process.env.AGENT_KEY || "");
+    const given = Buffer.from(key);
+    if (expected.length && given.length === expected.length && crypto.timingSafeEqual(given, expected)) {
+      req.companyId = 1;
+      return next();
+    }
+    const hash = crypto.createHash("sha256").update(key).digest("hex");
+    const r = await pool.query("SELECT id FROM companies WHERE agent_key_hash=$1", [hash]);
+    if (r.rows[0]) {
+      req.companyId = r.rows[0].id;
+      return next();
+    }
   }
-  next();
-}
+  res.status(401).json({ error: "Invalid agent key" });
+});
 
 // يقبل الأرقام الموجبة فقط، وغير ذلك يُحفظ فارغاً
 const num = v => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
@@ -238,20 +273,20 @@ async function saveResult(device, result) {
   }
 }
 
-app.get("/api/agent/devices", agentAuth, asyncRoute(async (_req, res) => {
-  const r = await pool.query("SELECT id,name,ip_address,snmp_community FROM devices");
+app.get("/api/agent/devices", agentAuth, asyncRoute(async (req, res) => {
+  const r = await pool.query("SELECT id,name,ip_address,snmp_community FROM devices WHERE company_id=$1", [req.companyId]);
   res.json(r.rows);
 }));
 
 app.post("/api/agent/results", agentAuth, asyncRoute(async (req, res) => {
   const { results } = req.body || {};
   if (!Array.isArray(results)) return res.status(400).json({ error: "results must be an array" });
-  const r = await pool.query("SELECT id,name,ip_address FROM devices");
+  const r = await pool.query("SELECT id,name,ip_address FROM devices WHERE company_id=$1", [req.companyId]);
   const devices = new Map(r.rows.map(d => [String(d.id), d]));
   let saved = 0;
   for (const result of results) {
     const device = devices.get(String(result?.device_id));
-    if (!device) continue; // جهاز حُذف أثناء الفحص
+    if (!device) continue; // جهاز حُذف أو يتبع شركة أخرى
     await saveResult(device, result);
     saved++;
   }
@@ -268,10 +303,11 @@ app.post("/api/ai/chat", auth, asyncRoute(async (req, res) => {
   if (!message || !String(message).trim()) return res.status(400).json({ error: "Message is required." });
   const context = await pool.query(`
     SELECT
-      (SELECT COUNT(*)::int FROM devices) AS total_devices,
-      (SELECT COUNT(*)::int FROM devices WHERE status='online') AS online_devices,
-      (SELECT COUNT(*)::int FROM devices WHERE status='offline') AS offline_devices,
-      (SELECT COUNT(*)::int FROM alerts WHERE is_resolved=false) AS open_alerts`);
+      (SELECT COUNT(*)::int FROM devices WHERE company_id=$1) AS total_devices,
+      (SELECT COUNT(*)::int FROM devices WHERE company_id=$1 AND status='online') AS online_devices,
+      (SELECT COUNT(*)::int FROM devices WHERE company_id=$1 AND status='offline') AS offline_devices,
+      (SELECT COUNT(*)::int FROM alerts a JOIN devices d ON d.id=a.device_id
+        WHERE d.company_id=$1 AND a.is_resolved=false) AS open_alerts`, [req.user.company_id]);
   const stats = context.rows[0];
 
   if (process.env.AI_API_URL && process.env.AI_API_KEY && process.env.AI_MODEL) {
@@ -281,7 +317,7 @@ app.post("/api/ai/chat", auth, asyncRoute(async (req, res) => {
       body: JSON.stringify({
         model: process.env.AI_MODEL,
         messages: [
-          { role: "system", content: `You are NETWATCH AFRICA's network operations assistant. Reply in ${language === "en" ? "English" : "Arabic"}. Be clear and cautious. Never claim you executed a network change. Current database summary: ${JSON.stringify(stats)}. Explain that CPU/RAM metrics require vendor-specific SNMP OIDs and are not yet collected by this starter.` },
+          { role: "system", content: `You are NETWATCH AFRICA's network operations assistant. Reply in ${language === "en" ? "English" : "Arabic"}. Be clear and cautious. Never claim you executed a network change. Current database summary: ${JSON.stringify(stats)}. The summary does not include CPU/RAM readings.` },
           { role: "user", content: String(message).slice(0, 4000) }
         ],
         temperature: 0.2
